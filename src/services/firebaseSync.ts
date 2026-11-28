@@ -131,7 +131,13 @@ export function fromFirestoreDocument<T = any>(doc: any): T {
   return result as T;
 }
 
-// Track in-memory sync telemetry
+// Track in-memory sync telemetry & 429 quota cooldown (prevents spamming Firestore when daily free-tier quota is hit)
+let firestoreQuotaCooldownUntil = 0;
+const isFirestoreInCooldown = () => Date.now() < firestoreQuotaCooldownUntil;
+const triggerFirestoreCooldown = () => {
+  firestoreQuotaCooldownUntil = Date.now() + 10 * 60 * 1000; // 10 minutes
+};
+
 let currentSyncStatus: FirestoreSyncStatus = {
   isConfigured: true,
   isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
@@ -713,6 +719,7 @@ export async function fetchAllProfilesWithTombstonesFromFirestore(): Promise<{
   active: any[];
   deleted: any[];
 }> {
+  if (isFirestoreInCooldown()) return { active: [], deleted: [] };
   try {
     const config = getFirestoreConfig();
     const url = `https://firestore.googleapis.com/v1/projects/${config.projectId}/databases/(default)/documents/profiles?pageSize=300${
@@ -720,6 +727,10 @@ export async function fetchAllProfilesWithTombstonesFromFirestore(): Promise<{
     }`;
 
     const response = await fetch(url, { signal: AbortSignal.timeout(3000) });
+    if (response.status === 429) {
+      triggerFirestoreCooldown();
+      return { active: [], deleted: [] };
+    }
     if (!response.ok) return { active: [], deleted: [] };
 
     const data = await response.json();
@@ -848,6 +859,7 @@ export async function syncSubscriptionToFirestore(
  * Fetches all subscriptions stored in Cloud Firestore
  */
 export async function fetchAllSubscriptionsFromFirestore(): Promise<UserSubscription[]> {
+  if (isFirestoreInCooldown()) return [];
   try {
     const config = getFirestoreConfig();
     const url = `https://firestore.googleapis.com/v1/projects/${config.projectId}/databases/(default)/documents/subscriptions?pageSize=300${
@@ -855,6 +867,10 @@ export async function fetchAllSubscriptionsFromFirestore(): Promise<UserSubscrip
     }`;
 
     const response = await fetch(url, { signal: AbortSignal.timeout(3000) });
+    if (response.status === 429) {
+      triggerFirestoreCooldown();
+      return [];
+    }
     if (!response.ok) return [];
 
     const data = await response.json();

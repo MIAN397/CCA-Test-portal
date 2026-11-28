@@ -1755,14 +1755,9 @@ export const linkGoogleAccount = (
  */
 export const pullAndApplyCloudProfiles = async (): Promise<number> => {
   try {
+    // Always sync from Render MongoDB Atlas even if Cloud Firestore is rate-limited (429) or offline
     const { active: cloudProfiles, deleted: cloudDeletedProfiles } =
-      await fetchAllProfilesWithTombstonesFromFirestore();
-    if (
-      (!cloudProfiles || cloudProfiles.length === 0) &&
-      (!cloudDeletedProfiles || cloudDeletedProfiles.length === 0)
-    ) {
-      return 0;
-    }
+      await fetchAllProfilesWithTombstonesFromFirestore().catch(() => ({ active: [], deleted: [] }));
 
     let appliedCount = 0;
 

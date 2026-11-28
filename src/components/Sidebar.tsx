@@ -613,12 +613,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             )}
 
-            {!isCollapsed && onLogout && (
+            {onLogout && (
               <button
                 type="button"
                 className="sidebar-btn-logout"
                 onClick={onLogout}
                 title="Sign Out"
+                style={isCollapsed ? { margin: '0.35rem auto 0' } : undefined}
               >
                 <LogOut size={16} />
               </button>
