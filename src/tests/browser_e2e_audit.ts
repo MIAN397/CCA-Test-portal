@@ -84,7 +84,8 @@ async function runAudit() {
 
     // Clear any existing localStorage session
     await page.evaluate(() => localStorage.clear());
-    await page.reload({ waitUntil: 'networkidle0' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('form', { timeout: 8000 });
 
     // Verify page title and header
     const title = await page.title();
@@ -102,24 +103,19 @@ async function runAudit() {
     const loginForm = await page.$('form');
     verify(loginForm !== null, 'Login form rendered');
 
-    // Test Developer Login
-    await page.evaluate(() => {
-      const inputs = document.querySelectorAll('input');
-      if (inputs.length >= 2) {
-        inputs[0].value = 'mian_afzal';
-        inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
-        inputs[1].value = 'Afzal123/';
-        inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
-      }
-      const submitBtn = document.querySelector('button[type="submit"]') as HTMLButtonElement;
-      if (submitBtn) submitBtn.click();
-    });
+    // Test Developer Login (use real typing so React controlled inputs update)
+    const inputs = await page.$$('input');
+    if (inputs.length >= 2) {
+      await inputs[0].click({ count: 3 });
+      await inputs[0].type('dev');
+      await inputs[1].click({ count: 3 });
+      await inputs[1].type('TT@0786');
+    }
+    await page.click('button[type="submit"]');
 
-    await page.waitForFunction(() => {
-      return document.querySelector('.developer-dashboard, .app-shell-layout, h2, h3') !== null;
-    }, { timeout: 5000 });
+    await page.waitForSelector('.app-shell-layout', { timeout: 8000 });
 
-    verify(true, 'Developer authenticated successfully', 'Session established for mian_afzal');
+    verify(true, 'Developer authenticated successfully', 'Session established for dev');
 
     // -------------------------------------------------------------
     // PHASE 2: DEVELOPER COMMAND DESK & DATABASE CONTROLS AUDIT
@@ -181,7 +177,9 @@ async function runAudit() {
         authProvider: 'password',
       }));
     });
-    await page.reload({ waitUntil: 'networkidle0' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.app-shell-layout', { timeout: 8000 });
+    await page.waitForFunction(() => !document.body.textContent?.includes('Loading portal...'), { timeout: 8000 });
 
     // Verify Admin Dashboard
     const adminRendered = await page.evaluate(() => {
@@ -211,7 +209,9 @@ async function runAudit() {
         authProvider: 'password',
       }));
     });
-    await page.reload({ waitUntil: 'networkidle0' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.app-shell-layout', { timeout: 8000 });
+    await page.waitForFunction(() => !document.body.textContent?.includes('Loading portal...'), { timeout: 8000 });
 
     // Verify Teacher Desk elements
     const teacherRendered = await page.evaluate(() => {
@@ -276,7 +276,9 @@ async function runAudit() {
         authProvider: 'password',
       }));
     });
-    await page.reload({ waitUntil: 'networkidle0' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.app-shell-layout', { timeout: 8000 });
+    await page.waitForFunction(() => !document.body.textContent?.includes('Loading portal...'), { timeout: 8000 });
 
     // Verify Student Portal Desk
     const studentRendered = await page.evaluate(() => {

@@ -55,7 +55,28 @@ export const SubscriptionTable: React.FC<SubscriptionTableProps> = ({
   const [grantMethod, setGrantMethod] = useState<PaymentMethod>('cash');
   const [grantNotes, setGrantNotes] = useState('');
 
-  const subscriptions = getSubscriptions();
+  const rawSubscriptions = getSubscriptions();
+
+  // Deduplicate by user identity (keep the highest-priority / most recent record per user)
+  const subscriptions = (() => {
+    const byUser = new Map<string, typeof rawSubscriptions[number]>();
+    for (const sub of rawSubscriptions) {
+      const key = (sub.userId || sub.loginId || sub.userEmail || sub.id).toLowerCase().trim();
+      const existing = byUser.get(key);
+      if (!existing) {
+        byUser.set(key, sub);
+      } else {
+        const exTime = new Date(existing.expiryDate || existing.startDate || 0).getTime();
+        const curTime = new Date(sub.expiryDate || sub.startDate || 0).getTime();
+        const curIsActive = sub.status === 'active' && new Date(sub.expiryDate).getTime() > Date.now();
+        const exIsActive = existing.status === 'active' && new Date(existing.expiryDate).getTime() > Date.now();
+        if ((curIsActive && !exIsActive) || (curIsActive === exIsActive && curTime >= exTime)) {
+          byUser.set(key, sub);
+        }
+      }
+    }
+    return Array.from(byUser.values());
+  })();
 
   // Stats
   const activeSubs = subscriptions.filter(

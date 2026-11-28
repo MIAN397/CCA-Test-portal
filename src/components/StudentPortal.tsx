@@ -486,19 +486,17 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 <p>Review past scorecards, proctoring audits, and marking explanations</p>
               </div>
 
-              {studentSubmissions.length > 0 && (
-                <motion.button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-                  onClick={() => setIsCumulativeReportOpen(true)}
-                  whileHover={{ scale: 1.03 }}
-                  whileTap={{ scale: 0.97 }}
-                >
-                  <FileCheck size={15} />
-                  <span>View Progress Transcript</span>
-                </motion.button>
-              )}
+              <motion.button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                onClick={() => setIsCumulativeReportOpen(true)}
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.97 }}
+              >
+                <FileCheck size={15} />
+                <span>View Progress Transcript</span>
+              </motion.button>
             </div>
 
             {studentSubmissions.length === 0 ? (

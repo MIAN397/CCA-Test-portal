@@ -80,6 +80,8 @@ export const DeveloperDashboard: React.FC<DeveloperDashboardProps> = ({
 
   const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'teacher' | 'student' | 'developer'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [profilesPage, setProfilesPage] = useState(1);
+  const PROFILES_PER_PAGE = 25;
   const [importJsonText, setImportJsonText] = useState('');
   const [importMessage, setImportMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
@@ -157,6 +159,12 @@ export const DeveloperDashboard: React.FC<DeveloperDashboardProps> = ({
   });
 
   const totalUsers = allProfiles.length;
+  const totalProfilePages = Math.max(1, Math.ceil(filteredProfiles.length / PROFILES_PER_PAGE));
+  const safeProfilePage = Math.min(profilesPage, totalProfilePages);
+  const paginatedProfiles = filteredProfiles.slice(
+    (safeProfilePage - 1) * PROFILES_PER_PAGE,
+    safeProfilePage * PROFILES_PER_PAGE
+  );
 
   const handleImportSubmit = () => {
     if (!importJsonText.trim()) {
@@ -365,7 +373,7 @@ export const DeveloperDashboard: React.FC<DeveloperDashboardProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredProfiles.map((p) => {
+                    {paginatedProfiles.map((p) => {
                       const badgeColor =
                         p.role === 'developer'
                           ? 'badge-purple'
@@ -449,7 +457,7 @@ export const DeveloperDashboard: React.FC<DeveloperDashboardProps> = ({
 
               {/* Mobile Native Profile Cards */}
               <div className="mobile-card-list">
-                {filteredProfiles.map((p) => {
+                {paginatedProfiles.map((p) => {
                   const badgeColor =
                     p.role === 'developer'
                       ? 'badge-purple'
@@ -516,6 +524,50 @@ export const DeveloperDashboard: React.FC<DeveloperDashboardProps> = ({
                   );
                 })}
               </div>
+
+              {filteredProfiles.length > PROFILES_PER_PAGE && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '0.75rem',
+                    marginTop: '1rem',
+                    paddingTop: '0.75rem',
+                    borderTop: '1px solid var(--border-subtle, #e2e8f0)',
+                    fontSize: '0.82rem',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <span>
+                    Showing <strong>{(safeProfilePage - 1) * PROFILES_PER_PAGE + 1}</strong>–
+                    <strong>{Math.min(safeProfilePage * PROFILES_PER_PAGE, filteredProfiles.length)}</strong> of{' '}
+                    <strong>{filteredProfiles.length}</strong> profiles
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={safeProfilePage <= 1}
+                      onClick={() => setProfilesPage((p) => Math.max(1, p - 1))}
+                    >
+                      Previous
+                    </button>
+                    <span>
+                      Page <strong>{safeProfilePage}</strong> / {totalProfilePages}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={safeProfilePage >= totalProfilePages}
+                      onClick={() => setProfilesPage((p) => Math.min(totalProfilePages, p + 1))}
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>

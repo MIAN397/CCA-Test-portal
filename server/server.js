@@ -11,6 +11,8 @@ import quizzesRouter from './routes/quizzes.js';
 import submissionsRouter from './routes/submissions.js';
 import usersRouter from './routes/users.js';
 import seedRouter from './routes/seed.js';
+import { gzipMiddleware, getSyncVersion } from './utils/cache.js';
+import { securityHeaders, createRateLimiter } from './middleware/security.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,12 +25,21 @@ const PORT = process.env.PORT || 5000;
 const MONGODB_URI = process.env.MONGODB_URI;
 
 // Middleware
+app.disable('x-powered-by');
+app.use(securityHeaders);
 app.use(cors({
   origin: process.env.CORS_ORIGIN || '*',
   credentials: true
 }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.use(gzipMiddleware);
+
+const authRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  message: 'Too many login attempts from this IP. Please wait 15 minutes and try again.'
+});
 
 // Health Check
 app.get('/api/health', (req, res) => {
@@ -36,12 +47,22 @@ app.get('/api/health', (req, res) => {
     status: 'online',
     system: 'CCA Assessment Portal Backend',
     database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+    syncVersion: getSyncVersion(),
+    timestamp: new Date().toISOString()
+  });
+});
+
+// Lightweight Sync Version Endpoint (avoids full-collection polling storms)
+app.get('/api/sync-version', (req, res) => {
+  res.json({
+    success: true,
+    syncVersion: getSyncVersion(),
     timestamp: new Date().toISOString()
   });
 });
 
 // API Routes
-app.use('/api/auth', authRouter);
+app.use('/api/auth', authRateLimiter, authRouter);
 app.use('/api/quizzes', quizzesRouter);
 app.use('/api/submissions', submissionsRouter);
 app.use('/api/users', usersRouter);

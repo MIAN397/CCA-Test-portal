@@ -1,5 +1,6 @@
 import express from 'express';
 import Submission from '../models/Submission.js';
+import { getOrFetchCached, invalidateCache } from '../utils/cache.js';
 
 const router = express.Router();
 
@@ -9,15 +10,24 @@ const router = express.Router();
  */
 router.get('/', async (req, res) => {
   try {
-    const { teacherId, studentId, quizId } = req.query;
-    const filter = {};
+    const { teacherId, studentId, quizId, page, limit } = req.query;
+    const cacheKey = `submissions:${req.originalUrl}`;
+    const payload = await getOrFetchCached(cacheKey, 10000, async () => {
+      const filter = {};
+      if (teacherId) filter.teacherId = teacherId;
+      if (studentId) filter.studentId = studentId;
+      if (quizId) filter.quizId = quizId;
 
-    if (teacherId) filter.teacherId = teacherId;
-    if (studentId) filter.studentId = studentId;
-    if (quizId) filter.quizId = quizId;
-
-    const submissions = await Submission.find(filter).sort({ submittedAt: -1, createdAt: -1 });
-    res.json({ success: true, count: submissions.length, submissions });
+      let query = Submission.find(filter).sort({ submittedAt: -1, createdAt: -1 });
+      if (limit) {
+        const lim = Math.max(1, Math.min(500, parseInt(limit, 10) || 50));
+        const pg = Math.max(1, parseInt(page, 10) || 1);
+        query = query.skip((pg - 1) * lim).limit(lim);
+      }
+      const submissions = await query.lean();
+      return { success: true, count: submissions.length, submissions };
+    });
+    res.json(payload);
   } catch (err) {
     console.error('Fetch submissions error:', err);
     res.status(500).json({ success: false, message: 'Failed to fetch submissions.' });
@@ -61,6 +71,7 @@ router.post('/', async (req, res) => {
     });
 
     await submission.save();
+    invalidateCache('submissions:');
     res.status(201).json({ success: true, submission });
   } catch (err) {
     console.error('Save submission error:', err);

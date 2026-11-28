@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { UserRole, Teacher, Student, Quiz, Submission, AdminUser, DeveloperUser, IntegrityAudit } from './types';
 import {
   getAdmins,
@@ -43,21 +43,30 @@ import {
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { Login } from './components/Login';
-import { PlanPortal } from './components/PlanPortal';
 import { isSubscriptionActive } from './utils/subscription';
 import { normalizeEmail } from './utils/googleAuth';
-import { DeveloperDashboard } from './components/DeveloperDashboard';
 import { syncMasterDatabaseToFirestore } from './services/firebaseSync';
-import { AdminDashboard } from './components/AdminDashboard';
-import { TeacherDashboard } from './components/TeacherDashboard';
-import { StudentPortal } from './components/StudentPortal';
-import { ManageProfileModal } from './components/ManageProfileModal';
-import { RecruitTeacherModal } from './components/RecruitTeacherModal';
-import { EnrollStudentModal } from './components/EnrollStudentModal';
-import { CreateAssessmentModal } from './components/CreateAssessmentModal';
-import { TakeAssessmentModal } from './components/TakeAssessmentModal';
-import { ResultModal } from './components/ResultModal';
+import { loginToServer, googleLoginToServer } from './services/api';
 import { MobileBottomNav } from './components/MobileBottomNav';
+
+// Route & Role-level Code Splitting (only download what the active user actually needs)
+const PlanPortal = lazy(() => import('./components/PlanPortal').then((m) => ({ default: m.PlanPortal })));
+const DeveloperDashboard = lazy(() => import('./components/DeveloperDashboard').then((m) => ({ default: m.DeveloperDashboard })));
+const AdminDashboard = lazy(() => import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard })));
+const TeacherDashboard = lazy(() => import('./components/TeacherDashboard').then((m) => ({ default: m.TeacherDashboard })));
+const StudentPortal = lazy(() => import('./components/StudentPortal').then((m) => ({ default: m.StudentPortal })));
+const ManageProfileModal = lazy(() => import('./components/ManageProfileModal').then((m) => ({ default: m.ManageProfileModal })));
+const RecruitTeacherModal = lazy(() => import('./components/RecruitTeacherModal').then((m) => ({ default: m.RecruitTeacherModal })));
+const EnrollStudentModal = lazy(() => import('./components/EnrollStudentModal').then((m) => ({ default: m.EnrollStudentModal })));
+const CreateAssessmentModal = lazy(() => import('./components/CreateAssessmentModal').then((m) => ({ default: m.CreateAssessmentModal })));
+const TakeAssessmentModal = lazy(() => import('./components/TakeAssessmentModal').then((m) => ({ default: m.TakeAssessmentModal })));
+const ResultModal = lazy(() => import('./components/ResultModal').then((m) => ({ default: m.ResultModal })));
+
+const PortalLoader = () => (
+  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '240px', color: '#64748b', fontSize: '0.9rem', fontWeight: 600 }}>
+    Loading portal...
+  </div>
+);
 
 export function App() {
   const initialSession = getAuthSession();
@@ -253,8 +262,12 @@ export function App() {
   useEffect(() => {
     refreshAllData();
 
-    // Cross-device Cloud Firestore synchronization (smart single-document check)
+    // Cross-device Cloud Firestore synchronization (smart single-document check with cooldown)
+    let lastCloudSyncAttempt = 0;
     const runCloudSync = (force: boolean = false) => {
+      const now = Date.now();
+      if (!force && now - lastCloudSyncAttempt < 15000) return;
+      lastCloudSyncAttempt = now;
       pullAndApplyCloudSync(force)
         .then((hasUpdates) => {
           if (hasUpdates) refreshAllData();
@@ -267,10 +280,10 @@ export function App() {
       runCloudSync(true);
     }, 50);
 
-    // Periodic cloud poll (every 10 seconds)
+    // Periodic cloud poll (every 60 seconds to prevent thundering-herd load under 50+ concurrent users)
     const pollInterval = setInterval(() => {
       runCloudSync(false);
-    }, 10000);
+    }, 60000);
 
     // Immediate sync triggers on tab focus, visibility change, or network reconnect
     const handleWindowFocus = () => {
@@ -353,10 +366,31 @@ export function App() {
     });
     setIsAuthenticated(true);
     refreshAllData();
+
+    // Acquire backend JWT session token in background for authenticated API calls
+    if (extraAuth?.authProvider === 'google' && (extraAuth.googleEmail || userObj?.email)) {
+      googleLoginToServer({
+        googleId: userObj?.googleId || userObj?.id || '',
+        email: extraAuth.googleEmail || userObj?.email || '',
+        name: userObj?.name || 'CCA User',
+        picture: extraAuth.googlePicture || userObj?.googlePicture,
+        role,
+      }).catch(() => {});
+    } else if (userObj?.loginId || userObj?.email) {
+      loginToServer({
+        loginId: userObj.loginId,
+        email: userObj.email,
+        password: userObj.password,
+        role,
+      }).catch(() => {});
+    }
   };
 
   const handleLogout = () => {
     clearAuthSession();
+    try {
+      localStorage.removeItem('cca_jwt_token');
+    } catch {}
     setGoogleEmail(undefined);
     setGooglePicture(undefined);
     setIsAuthenticated(false);
@@ -851,7 +885,8 @@ export function App() {
 
   if (currentRole === 'student' && isGoogleAuthUser && !hasActivePlan) {
     return (
-      <PlanPortal
+      <Suspense fallback={<PortalLoader />}>
+        <PlanPortal
         user={{
           id: currentStudent?.id || initialSession.userId || 'std-google',
           name: currentStudent?.name || 'Cadet Candidate',
@@ -890,6 +925,7 @@ export function App() {
         }}
         onLogout={handleLogout}
       />
+      </Suspense>
     );
   }
 
@@ -911,7 +947,8 @@ export function App() {
 
   if (currentRole === 'teacher' && isTeacherExpired && currentTeacher) {
     return (
-      <PlanPortal
+      <Suspense fallback={<PortalLoader />}>
+        <PlanPortal
         user={{
           id: currentTeacher.id,
           name: currentTeacher.name,
@@ -938,11 +975,35 @@ export function App() {
         }}
         onLogout={handleLogout}
       />
+      </Suspense>
     );
   }
 
   const pendingSubsCount = getSubscriptions().filter((s) => s.status === 'pending_verification').length;
-  const activeQuizzesCount = quizzes.filter((q) => q.publishStatus === 'published').length;
+  const activeQuizzesCount =
+    currentRole === 'teacher' && currentTeacher
+      ? quizzes.filter((q) => q.publishStatus === 'published' && q.teacherId === currentTeacher.id).length
+      : currentRole === 'student' && currentStudent
+      ? quizzes.filter((q) => {
+          if (q.publishStatus !== 'published') return false;
+          const studentClasses = new Set<string>([
+            ...(currentStudent.className ? [currentStudent.className.toLowerCase()] : []),
+            ...(currentStudent.enrolledClasses || [])
+              .filter((e) => e.status === 'active')
+              .map((e) => e.className.toLowerCase()),
+          ]);
+          const alloc = q.allocation;
+          if (!alloc || alloc.mode === 'all') {
+            return !q.targetClass || studentClasses.has(q.targetClass.toLowerCase());
+          }
+          if (alloc.mode === 'students') {
+            return (alloc.targetStudentIds || []).includes(currentStudent.id);
+          }
+          return (alloc.targetClasses || []).some((c) => studentClasses.has(c.toLowerCase()));
+        }).length
+      : quizzes.filter((q) => q.publishStatus === 'published').length;
+  const scopedStudentsCount =
+    currentRole === 'teacher' && currentTeacher ? teacherStudents.length : students.length;
 
   return (
     <div className="app-shell-layout">
@@ -962,7 +1023,7 @@ export function App() {
         onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
         pendingSubsCount={pendingSubsCount}
         activeQuizzesCount={activeQuizzesCount}
-        studentsCount={students.length}
+        studentsCount={scopedStudentsCount}
         teachersCount={teachers.length}
         onOpenPlanPortal={() => setIsPlanPortalModalOpen(true)}
         onOpenCreateQuiz={() => {
@@ -995,6 +1056,7 @@ export function App() {
         />
 
         <main className="main-content">
+          <Suspense fallback={<PortalLoader />}>
           {currentRole === 'developer' && (
           <DeveloperDashboard
             admins={admins}
@@ -1090,6 +1152,7 @@ export function App() {
             onViewResult={handleViewResult}
           />
         )}
+          </Suspense>
       </main>
     </div>
 
@@ -1100,61 +1163,71 @@ export function App() {
         onTabChange={handleMobileTabChange}
       />
 
+      {/* LAZY-LOADED MODALS (only downloaded when opened) */}
+      <Suspense fallback={null}>
       {/* DEVELOPER UNIVERSAL PROFILE MODAL */}
-      <ManageProfileModal
-        isOpen={isManageProfileModalOpen}
-        onClose={() => {
-          setIsManageProfileModalOpen(false);
-          setEditingProfile(null);
-        }}
-        onSaveAdmin={handleSaveAdminUser}
-        onSaveDeveloper={handleSaveDeveloperUser}
-        onSaveTeacher={handleSaveTeacherUser}
-        onSaveStudent={handleSaveStudentUser}
-        editingProfile={editingProfile}
-      />
+      {isManageProfileModalOpen && (
+        <ManageProfileModal
+          isOpen={isManageProfileModalOpen}
+          onClose={() => {
+            setIsManageProfileModalOpen(false);
+            setEditingProfile(null);
+          }}
+          onSaveAdmin={handleSaveAdminUser}
+          onSaveDeveloper={handleSaveDeveloperUser}
+          onSaveTeacher={handleSaveTeacherUser}
+          onSaveStudent={handleSaveStudentUser}
+          editingProfile={editingProfile}
+        />
+      )}
 
       {/* ADMIN RECRUIT TEACHER MODAL */}
-      <RecruitTeacherModal
-        isOpen={isRecruitTeacherModalOpen}
-        onClose={() => {
-          setIsRecruitTeacherModalOpen(false);
-          setEditingTeacher(null);
-        }}
-        onSave={handleSaveTeacher}
-        editingTeacher={editingTeacher}
-      />
+      {isRecruitTeacherModalOpen && (
+        <RecruitTeacherModal
+          isOpen={isRecruitTeacherModalOpen}
+          onClose={() => {
+            setIsRecruitTeacherModalOpen(false);
+            setEditingTeacher(null);
+          }}
+          onSave={handleSaveTeacher}
+          editingTeacher={editingTeacher}
+        />
+      )}
 
       {/* TEACHER ENROLL STUDENT MODAL */}
-      <EnrollStudentModal
-        isOpen={isEnrollStudentModalOpen}
-        onClose={() => {
-          setIsEnrollStudentModalOpen(false);
-          setEditingStudent(null);
-          setEnrollModalInitialClass(undefined);
-        }}
-        onEnroll={handleSaveStudent}
-        teacherId={currentTeacher?.id}
-        editingStudent={editingStudent}
-        initialClass={enrollModalInitialClass}
-        availableClasses={teacherAvailableClasses}
-      />
+      {isEnrollStudentModalOpen && (
+        <EnrollStudentModal
+          isOpen={isEnrollStudentModalOpen}
+          onClose={() => {
+            setIsEnrollStudentModalOpen(false);
+            setEditingStudent(null);
+            setEnrollModalInitialClass(undefined);
+          }}
+          onEnroll={handleSaveStudent}
+          teacherId={currentTeacher?.id}
+          editingStudent={editingStudent}
+          initialClass={enrollModalInitialClass}
+          availableClasses={teacherAvailableClasses}
+        />
+      )}
 
       {/* TEACHER CREATE QUIZ MODAL */}
-      <CreateAssessmentModal
-        isOpen={isCreateQuizModalOpen}
-        onClose={() => {
-          setIsCreateQuizModalOpen(false);
-          setEditingQuiz(null);
-          setCreateQuizInitialMeta(null);
-        }}
-        onSave={handleSaveQuiz}
-        teacher={currentTeacher}
-        students={teacherStudents}
-        editingQuiz={editingQuiz}
-        initialClass={createQuizInitialMeta?.initialClass}
-        initialSubject={createQuizInitialMeta?.initialSubject}
-      />
+      {isCreateQuizModalOpen && (
+        <CreateAssessmentModal
+          isOpen={isCreateQuizModalOpen}
+          onClose={() => {
+            setIsCreateQuizModalOpen(false);
+            setEditingQuiz(null);
+            setCreateQuizInitialMeta(null);
+          }}
+          onSave={handleSaveQuiz}
+          teacher={currentTeacher}
+          students={teacherStudents}
+          editingQuiz={editingQuiz}
+          initialClass={createQuizInitialMeta?.initialClass}
+          initialSubject={createQuizInitialMeta?.initialSubject}
+        />
+      )}
 
       {/* STUDENT TEST TAKING MODAL */}
       {activeTakingQuiz && currentStudent && (
@@ -1169,24 +1242,30 @@ export function App() {
       )}
 
       {/* OFFICIAL SCORECARD / CERTIFICATE MODAL */}
-      <ResultModal
-        isOpen={!!activeResultModal}
-        submission={activeResultModal?.submission || null}
-        quiz={activeResultModal?.quiz || null}
-        canPrint={currentRole !== 'student'}
-        onClose={() => setActiveResultModal(null)}
-      />
+      {activeResultModal && (
+        <ResultModal
+          isOpen={true}
+          submission={activeResultModal.submission}
+          quiz={activeResultModal.quiz}
+          canPrint={currentRole !== 'student'}
+          onClose={() => setActiveResultModal(null)}
+        />
+      )}
 
       {/* CADET PLAN & MEMBERSHIP MODAL */}
       {isPlanPortalModalOpen && (
         <div
           className="modal-backdrop"
           style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.72)',
+            backdropFilter: 'blur(4px)',
             zIndex: 1000,
             overflowY: 'auto',
             padding: '1.5rem',
             display: 'flex',
-            alignItems: 'center',
+            alignItems: 'flex-start',
             justifyContent: 'center',
           }}
           onClick={() => setIsPlanPortalModalOpen(false)}
@@ -1206,6 +1285,7 @@ export function App() {
           >
             <PlanPortal
               isModal={true}
+              userRole={currentRole}
               user={{
                 id:
                   currentRole === 'teacher' && currentTeacher
@@ -1259,6 +1339,7 @@ export function App() {
           </div>
         </div>
       )}
+      </Suspense>
     </div>
   );
 }

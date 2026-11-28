@@ -49,6 +49,7 @@ interface PlanPortalProps {
   initialTier?: SubscriptionPlanTier;
   autoOpenCheckout?: boolean;
   hideFreeTier?: boolean;
+  userRole?: 'student' | 'teacher' | 'admin' | 'developer';
 }
 
 export const PlanPortal: React.FC<PlanPortalProps> = ({
@@ -61,6 +62,7 @@ export const PlanPortal: React.FC<PlanPortalProps> = ({
   initialTier,
   autoOpenCheckout = false,
   hideFreeTier = false,
+  userRole,
 }) => {
   const isExpired = !!currentSubscription && !isSubscriptionActive(currentSubscription);
   const shouldHideFreeTier = hideFreeTier || isExpired;
@@ -179,7 +181,12 @@ export const PlanPortal: React.FC<PlanPortalProps> = ({
           )}
 
           {isModal && onClose && (
-            <button onClick={onClose} className="plan-portal-close-btn" title="Close">
+            <button
+              onClick={onClose}
+              className="plan-portal-close-btn"
+              title="Close"
+              style={{ flexShrink: 0, width: '36px', height: '36px' }}
+            >
               <X size={20} />
             </button>
           )}
@@ -218,8 +225,8 @@ export const PlanPortal: React.FC<PlanPortalProps> = ({
           </p>
         </div>
 
-        {/* Expired / Terminated Alert Banner if free tier is hidden */}
-        {shouldHideFreeTier && (
+        {/* Expired / Terminated Alert Banner only when subscription is actually expired */}
+        {isExpired && (
           <div
             className="plan-portal-expired-alert"
             style={{
@@ -233,14 +240,14 @@ export const PlanPortal: React.FC<PlanPortalProps> = ({
               gap: '0.85rem',
             }}
           >
-            <div style={{ background: '#ef4444', borderRadius: '50%', padding: '6px', color: '#fff', display: 'flex' }}>
+            <div style={{ background: '#ef4444', borderRadius: '50%', padding: '6px', color: '#fff', display: 'flex', flexShrink: 0 }}>
               <Clock size={18} />
             </div>
             <div>
-              <div style={{ fontWeight: 800, color: '#ef4444', fontSize: '0.95rem', marginBottom: '0.2rem' }}>
+              <div style={{ fontWeight: 800, color: '#b91c1c', fontSize: '0.95rem', marginBottom: '0.2rem' }}>
                 Account Validity Expired / Terminated
               </div>
-              <div style={{ color: '#cbd5e1', fontSize: '0.82rem', lineHeight: 1.45 }}>
+              <div style={{ color: '#7f1d1d', fontSize: '0.84rem', lineHeight: 1.5 }}>
                 Your trial or faculty membership period has concluded. All your classes, student records, and quizzes have been <strong>safely preserved</strong>. Select an authorized membership pass below and complete payment via Easypaisa or JazzCash to reactivate your command desk.
               </div>
             </div>
@@ -285,10 +292,12 @@ export const PlanPortal: React.FC<PlanPortalProps> = ({
                   <div className="plan-card-duration">/ {plan.durationLabel}</div>
                 </div>
 
-                <div className="plan-card-quota-pill">
-                  <span>Class Creation Limit:</span>
-                  <strong>{plan.maxClasses} {plan.maxClasses === 1 ? 'Class' : 'Classes'}</strong>
-                </div>
+                {userRole !== 'student' && (
+                  <div className="plan-card-quota-pill">
+                    <span>Class Creation Limit:</span>
+                    <strong>{plan.maxClasses} {plan.maxClasses === 1 ? 'Class' : 'Classes'}</strong>
+                  </div>
+                )}
 
                 {/* Features List */}
                 <ul className="plan-card-features">

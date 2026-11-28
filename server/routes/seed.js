@@ -5,6 +5,8 @@ import { fileURLToPath } from 'url';
 import User from '../models/User.js';
 import Quiz from '../models/Quiz.js';
 import * as masterData from '../data/masterData_bundle.js';
+import { requireRole } from '../middleware/security.js';
+import { invalidateCache } from '../utils/cache.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,7 +18,7 @@ const router = express.Router();
  * Seed / Migrate all institutional users, default quizzes, and the 2 Biology quizzes into MongoDB Atlas.
  * Safe upsert: running multiple times never causes duplicate records.
  */
-router.post('/', async (req, res) => {
+router.post('/', requireRole('admin', 'developer'), async (req, res) => {
   try {
     let usersCreated = 0;
     let usersUpdated = 0;
@@ -152,6 +154,7 @@ router.post('/', async (req, res) => {
 
     const totalQuizzes = await Quiz.countDocuments();
     const totalUsers = await User.countDocuments();
+    invalidateCache();
 
     res.json({
       success: true,

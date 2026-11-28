@@ -1,7 +1,18 @@
 import express from 'express';
 import Quiz from '../models/Quiz.js';
+import { getOrFetchCached, invalidateCache } from '../utils/cache.js';
 
 const router = express.Router();
+
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const buildQuizIdFilter = (idParam) => {
+  const or = [{ id: idParam }];
+  if (/^[0-9a-fA-F]{24}$/.test(idParam)) {
+    or.push({ _id: idParam });
+  }
+  return { $or: or };
+};
 
 /**
  * GET /api/quizzes
@@ -10,25 +21,42 @@ const router = express.Router();
  */
 router.get('/', async (req, res) => {
   try {
-    const { teacherId, subject, publishStatus, className, isInQuizBank } = req.query;
-    const filter = {};
+    const { teacherId, subject, publishStatus, className, isInQuizBank, summary, page, limit } = req.query;
+    const cacheKey = `quizzes:${req.originalUrl}`;
 
-    if (teacherId) filter.teacherId = teacherId;
-    if (subject) filter.subject = new RegExp(`^${subject.trim()}$`, 'i');
-    if (publishStatus) filter.publishStatus = publishStatus;
-    if (isInQuizBank !== undefined) filter.isInQuizBank = isInQuizBank === 'true';
+    const payload = await getOrFetchCached(cacheKey, 15000, async () => {
+      const filter = {};
 
-    if (className) {
-      filter.$or = [
-        { 'allocation.mode': 'all' },
-        { 'allocation.targetClasses': { $regex: new RegExp(className.trim(), 'i') } },
-        { targetClass: { $regex: new RegExp(className.trim(), 'i') } },
-        { className: { $regex: new RegExp(className.trim(), 'i') } }
-      ];
-    }
+      if (teacherId) filter.teacherId = teacherId;
+      if (subject) filter.subject = new RegExp(`^${escapeRegex(subject.trim())}$`, 'i');
+      if (publishStatus) filter.publishStatus = publishStatus;
+      if (isInQuizBank !== undefined) filter.isInQuizBank = isInQuizBank === 'true';
 
-    const quizzes = await Quiz.find(filter).sort({ updatedAt: -1, createdAt: -1 });
-    res.json({ success: true, count: quizzes.length, quizzes });
+      if (className) {
+        const escapedClass = escapeRegex(className.trim());
+        filter.$or = [
+          { 'allocation.mode': 'all' },
+          { 'allocation.targetClasses': { $regex: new RegExp(escapedClass, 'i') } },
+          { targetClass: { $regex: new RegExp(escapedClass, 'i') } },
+          { className: { $regex: new RegExp(escapedClass, 'i') } }
+        ];
+      }
+
+      let query = Quiz.find(filter).sort({ updatedAt: -1, createdAt: -1 });
+      if (summary === 'true') {
+        query = query.select('-questions');
+      }
+      if (limit) {
+        const lim = Math.max(1, Math.min(500, parseInt(limit, 10) || 50));
+        const pg = Math.max(1, parseInt(page, 10) || 1);
+        query = query.skip((pg - 1) * lim).limit(lim);
+      }
+
+      const quizzes = await query.lean();
+      return { success: true, count: quizzes.length, quizzes };
+    });
+
+    res.json(payload);
   } catch (err) {
     console.error('Fetch quizzes error:', err);
     res.status(500).json({ success: false, message: 'Failed to fetch quizzes.' });
@@ -41,14 +69,13 @@ router.get('/', async (req, res) => {
  */
 router.get('/:id', async (req, res) => {
   try {
-    const quiz = await Quiz.findOne({
-      $or: [{ id: req.params.id }, { _id: req.params.id.match(/^[0-9a-fA-F]{24}$/) ? req.params.id : null }]
-    });
+    const quiz = await Quiz.findOne(buildQuizIdFilter(req.params.id));
 
     if (!quiz) {
       return res.status(404).json({ success: false, message: 'Quiz not found.' });
     }
 
+    invalidateCache('quizzes:');
     res.json({ success: true, quiz });
   } catch (err) {
     console.error('Fetch quiz by id error:', err);
@@ -73,6 +100,7 @@ router.post('/', async (req, res) => {
     });
 
     await quiz.save();
+    invalidateCache('quizzes:');
     res.status(201).json({ success: true, quiz });
   } catch (err) {
     console.error('Create quiz error:', err);
@@ -90,11 +118,12 @@ router.put('/:id', async (req, res) => {
     const now = new Date().toISOString();
 
     const quiz = await Quiz.findOneAndUpdate(
-      { $or: [{ id: req.params.id }, { _id: req.params.id.match(/^[0-9a-fA-F]{24}$/) ? req.params.id : null }] },
+      buildQuizIdFilter(req.params.id),
       { ...data, updatedAt: now },
       { new: true, upsert: true }
     );
 
+    invalidateCache('quizzes:');
     res.json({ success: true, quiz });
   } catch (err) {
     console.error('Update quiz error:', err);
@@ -108,14 +137,13 @@ router.put('/:id', async (req, res) => {
  */
 router.delete('/:id', async (req, res) => {
   try {
-    const result = await Quiz.findOneAndDelete({
-      $or: [{ id: req.params.id }, { _id: req.params.id.match(/^[0-9a-fA-F]{24}$/) ? req.params.id : null }]
-    });
+    const result = await Quiz.findOneAndDelete(buildQuizIdFilter(req.params.id));
 
     if (!result) {
       return res.status(404).json({ success: false, message: 'Quiz not found to delete.' });
     }
 
+    invalidateCache('quizzes:');
     res.json({ success: true, message: 'Quiz deleted successfully.' });
   } catch (err) {
     console.error('Delete quiz error:', err);
@@ -129,9 +157,7 @@ router.delete('/:id', async (req, res) => {
  */
 router.post('/:id/clone', async (req, res) => {
   try {
-    const sourceQuiz = await Quiz.findOne({
-      $or: [{ id: req.params.id }, { _id: req.params.id.match(/^[0-9a-fA-F]{24}$/) ? req.params.id : null }]
-    });
+    const sourceQuiz = await Quiz.findOne(buildQuizIdFilter(req.params.id));
 
     if (!sourceQuiz) {
       return res.status(404).json({ success: false, message: 'Source quiz not found to clone.' });
@@ -153,6 +179,7 @@ router.post('/:id/clone', async (req, res) => {
     });
 
     await cloned.save();
+    invalidateCache('quizzes:');
     res.status(201).json({ success: true, quiz: cloned });
   } catch (err) {
     console.error('Clone quiz error:', err);

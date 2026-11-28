@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, lazy, Suspense } from 'react';
 import { motion } from 'motion/react';
 import { UserRole, Teacher, Student, AdminUser, DeveloperUser, CLASS_OPTIONS, SubscriptionPlanTier } from '../types';
 import {
@@ -51,8 +51,8 @@ import {
   GoogleUserProfile,
 } from '../utils/googleAuth';
 import { PLAN_PACKAGES, createSubscriptionRecord, isSubscriptionActive } from '../utils/subscription';
-import { PlanPortal } from './PlanPortal';
-import { ForgotPasswordModal } from './ForgotPasswordModal';
+const PlanPortal = lazy(() => import('./PlanPortal').then((m) => ({ default: m.PlanPortal })));
+const ForgotPasswordModal = lazy(() => import('./ForgotPasswordModal').then((m) => ({ default: m.ForgotPasswordModal })));
 
 interface LoginProps {
   admins: AdminUser[];
@@ -919,7 +919,8 @@ export const Login: React.FC<LoginProps> = ({
     const tempLoginId = `faculty-${cleanPrefix || 'educator'}`;
 
     return (
-      <PlanPortal
+      <Suspense fallback={null}>
+        <PlanPortal
         isModal={false}
         user={{
           id: `pending-${unmatchedGoogleCandidate.sub || Date.now()}`,
@@ -1004,6 +1005,7 @@ export const Login: React.FC<LoginProps> = ({
           setGoogleStatusText('');
         }}
       />
+      </Suspense>
     );
   }
 
@@ -1591,36 +1593,42 @@ export const Login: React.FC<LoginProps> = ({
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <PlanPortal
-              isModal={true}
-              initialTier={regPlanTier}
-              autoOpenCheckout={true}
-              user={{
-                id: 'pending-cadet',
-                name: pendingRegisteredCadet.name,
-                email: pendingRegisteredCadet.email,
-                loginId: pendingRegisteredCadet.loginId,
-                googlePicture: pendingRegisteredCadet.googlePicture,
-              }}
-              currentSubscription={null}
-              onActivatePlan={handleRegistrationPlanPaid}
-              onClose={() => setIsRegCheckoutOpen(false)}
-            />
+            <Suspense fallback={null}>
+              <PlanPortal
+                isModal={true}
+                initialTier={regPlanTier}
+                autoOpenCheckout={true}
+                user={{
+                  id: 'pending-cadet',
+                  name: pendingRegisteredCadet.name,
+                  email: pendingRegisteredCadet.email,
+                  loginId: pendingRegisteredCadet.loginId,
+                  googlePicture: pendingRegisteredCadet.googlePicture,
+                }}
+                currentSubscription={null}
+                onActivatePlan={handleRegistrationPlanPaid}
+                onClose={() => setIsRegCheckoutOpen(false)}
+              />
+            </Suspense>
           </div>
         </div>
       )}
 
       {/* Forgot Password OTP Verification & Reset Modal */}
-      <ForgotPasswordModal
-        isOpen={isForgotPasswordOpen}
-        onClose={() => setIsForgotPasswordOpen(false)}
-        initialIdentifier={loginId}
-        onPasswordResetSuccess={(resetLoginId) => {
-          setLoginId(resetLoginId);
-          setPassword('');
-          setSuccessMsg('Your password has been successfully updated! Please sign in with your new password.');
-        }}
-      />
+      {isForgotPasswordOpen && (
+        <Suspense fallback={null}>
+          <ForgotPasswordModal
+            isOpen={isForgotPasswordOpen}
+            onClose={() => setIsForgotPasswordOpen(false)}
+            initialIdentifier={loginId}
+            onPasswordResetSuccess={(resetLoginId) => {
+              setLoginId(resetLoginId);
+              setPassword('');
+              setSuccessMsg('Your password has been successfully updated! Please sign in with your new password.');
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

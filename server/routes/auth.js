@@ -60,7 +60,16 @@ router.post('/login', async (req, res) => {
     if (storedPassword.startsWith('$2a$') || storedPassword.startsWith('$2b$')) {
       isMatch = await bcrypt.compare(inputPassword, storedPassword);
     } else {
-      isMatch = inputPassword === storedPassword || (storedPassword === 'password123' && inputPassword === 'password123');
+      isMatch = inputPassword === storedPassword;
+      // Seamlessly upgrade legacy plaintext passwords to bcrypt on successful login (zero downtime)
+      if (isMatch && storedPassword) {
+        try {
+          user.password = await bcrypt.hash(inputPassword, 10);
+          await user.save();
+        } catch {
+          // Non-blocking upgrade
+        }
+      }
     }
 
     if (!isMatch && storedPassword) {
@@ -146,9 +155,18 @@ router.get('/me', async (req, res) => {
     const token = authHeader.split(' ')[1];
     const decoded = jwt.verify(token, JWT_SECRET);
 
-    const user = await User.findOne({
-      $or: [{ id: decoded.id }, { _id: decoded.id }, { loginId: decoded.loginId }]
-    });
+    const orConditions = [];
+    if (decoded.id) {
+      orConditions.push({ id: decoded.id });
+      if (/^[0-9a-fA-F]{24}$/.test(String(decoded.id))) {
+        orConditions.push({ _id: decoded.id });
+      }
+    }
+    if (decoded.loginId) {
+      orConditions.push({ loginId: decoded.loginId });
+    }
+
+    const user = orConditions.length > 0 ? await User.findOne({ $or: orConditions }) : null;
 
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });

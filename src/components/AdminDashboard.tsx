@@ -524,7 +524,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         )}
                       </td>
                       <td style={{ color: '#64748b', fontSize: '0.8rem' }}>
-                        {new Date(teacher.recruitedAt).toLocaleDateString()}
+                        {teacher.recruitedAt && !isNaN(new Date(teacher.recruitedAt).getTime())
+                          ? new Date(teacher.recruitedAt).toLocaleDateString()
+                          : '—'}
                       </td>
                       <td style={{ textAlign: 'right' }}>
                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.4rem' }}>

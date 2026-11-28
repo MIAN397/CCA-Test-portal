@@ -207,7 +207,7 @@ async function runE2E() {
     await page.waitForSelector('.app-shell-layout', { timeout: 10000 });
     await page.waitForFunction(() => {
       const text = document.body.textContent || '';
-      return text.includes('Prof. Tariq') || text.includes('No Classes Created Yet') || text.includes('Create Class');
+      return !text.includes('Loading portal...') && (text.includes('No Classes Created Yet') || text.includes('Create Class'));
     }, { timeout: 10000 });
 
     verify(true, 'Prof. Tariq Mahmood authenticated into Faculty Command Desk');
@@ -466,7 +466,7 @@ async function runE2E() {
     await page.waitForSelector('.app-shell-layout', { timeout: 10000 });
     await page.waitForFunction(() => {
       const text = document.body.textContent || '';
-      return text.includes('Cadet Bilal Ahmed') || text.includes('Physics & Science Diagnostic');
+      return !text.includes('Loading portal...') && text.includes('Assigned Examination Tests');
     }, { timeout: 10000 });
 
     verify(true, 'Cadet Bilal Ahmed authenticated into Student Portal');

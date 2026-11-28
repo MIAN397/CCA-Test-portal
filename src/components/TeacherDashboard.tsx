@@ -81,6 +81,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
   const [studentSearch, setStudentSearch] = useState('');
   const [submissionSearch, setSubmissionSearch] = useState('');
+  const [classStudentPages, setClassStudentPages] = useState<Record<string, number>>({});
+  const STUDENTS_PER_PAGE = 25;
 
   // Lifetime Class Quota calculations (Cumulative lifetime limit - does not decrease on delete)
   const uniqueClassNames = Array.from(new Set(teacher?.assignments.map((a) => a.className) || []));
@@ -665,7 +667,15 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                                 <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', fontStyle: 'italic', padding: '0.5rem 0' }}>
                                   No students enrolled in {className} yet. Click "Enroll Student" to add students.
                                 </div>
-                              ) : (
+                              ) : (() => {
+                                const pageKey = `${className}::${subject}`;
+                                const totalPages = Math.max(1, Math.ceil(classStudents.length / STUDENTS_PER_PAGE));
+                                const currentPage = Math.min(classStudentPages[pageKey] || 1, totalPages);
+                                const pagedStudents = classStudents.slice(
+                                  (currentPage - 1) * STUDENTS_PER_PAGE,
+                                  currentPage * STUDENTS_PER_PAGE
+                                );
+                                return (
                                 <>
                                   {/* Desktop Table View */}
                                   <div className="table-container desktop-table-view" style={{ background: '#ffffff' }}>
@@ -682,7 +692,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                                         </tr>
                                       </thead>
                                       <tbody>
-                                        {classStudents.map((std) => {
+                                        {pagedStudents.map((std) => {
                                           const stdSubjectSubs = teacherSubmissions.filter(
                                             (s) =>
                                               s.studentId === std.id &&
@@ -791,7 +801,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
                                   {/* Mobile Native Cadet Cards */}
                                   <div className="mobile-card-list">
-                                    {classStudents.map((std) => {
+                                    {pagedStudents.map((std) => {
                                       const stdSubjectSubs = teacherSubmissions.filter(
                                         (s) =>
                                           s.studentId === std.id &&
@@ -880,8 +890,62 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                                       );
                                     })}
                                   </div>
+                                  {classStudents.length > STUDENTS_PER_PAGE && (
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        flexWrap: 'wrap',
+                                        gap: '0.5rem',
+                                        marginTop: '0.75rem',
+                                        paddingTop: '0.65rem',
+                                        borderTop: '1px solid #e2e8f0',
+                                        fontSize: '0.8rem',
+                                        color: 'var(--text-secondary)',
+                                      }}
+                                    >
+                                      <span>
+                                        Showing <strong>{(currentPage - 1) * STUDENTS_PER_PAGE + 1}</strong>–
+                                        <strong>{Math.min(currentPage * STUDENTS_PER_PAGE, classStudents.length)}</strong> of{' '}
+                                        <strong>{classStudents.length}</strong> students
+                                      </span>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                                        <button
+                                          type="button"
+                                          className="btn btn-secondary btn-sm"
+                                          disabled={currentPage <= 1}
+                                          onClick={() =>
+                                            setClassStudentPages((prev) => ({
+                                              ...prev,
+                                              [pageKey]: Math.max(1, currentPage - 1),
+                                            }))
+                                          }
+                                        >
+                                          Previous
+                                        </button>
+                                        <span>
+                                          Page <strong>{currentPage}</strong> / {totalPages}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          className="btn btn-secondary btn-sm"
+                                          disabled={currentPage >= totalPages}
+                                          onClick={() =>
+                                            setClassStudentPages((prev) => ({
+                                              ...prev,
+                                              [pageKey]: Math.min(totalPages, currentPage + 1),
+                                            }))
+                                          }
+                                        >
+                                          Next
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
                                 </>
-                              )}
+                                );
+                              })()}
                             </div>
                           );
                         })}

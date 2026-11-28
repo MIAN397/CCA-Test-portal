@@ -59,6 +59,81 @@ const STORAGE_KEYS = {
 const SCHEMA_VERSION_KEY = 'cca_schema_version';
 const CURRENT_SCHEMA_VERSION = 'v4_atlas_ssot';
 
+/**
+ * Quota-safe localStorage writer.
+ * Prevents uncaught QuotaExceededError crashes when large datasets or base64
+ * proctoring snapshots approach Chrome's ~10MB UTF-16 localStorage limit.
+ */
+const safeLocalStorageSet = (key: string, value: string): boolean => {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    localStorage.setItem(key, value);
+    return true;
+  } catch (err: any) {
+    // 1. First eviction pass: strip heavy base64 webcam snapshots from cached submissions
+    try {
+      const rawSubs = key === STORAGE_KEYS.SUBMISSIONS ? value : localStorage.getItem(STORAGE_KEYS.SUBMISSIONS);
+      if (rawSubs) {
+        const subs = JSON.parse(rawSubs);
+        if (Array.isArray(subs)) {
+          const stripped = subs.map((s: any) => {
+            if (s?.integrityAudit?.webcamAudit?.snapshots?.length) {
+              return {
+                ...s,
+                integrityAudit: {
+                  ...s.integrityAudit,
+                  webcamAudit: { ...s.integrityAudit.webcamAudit, snapshots: [] },
+                },
+              };
+            }
+            return s;
+          });
+          const strippedStr = JSON.stringify(stripped);
+          if (key === STORAGE_KEYS.SUBMISSIONS) {
+            localStorage.setItem(key, strippedStr);
+            return true;
+          } else {
+            localStorage.setItem(STORAGE_KEYS.SUBMISSIONS, strippedStr);
+            localStorage.setItem(key, value);
+            return true;
+          }
+        }
+      }
+    } catch {
+      // Fall through to aggressive eviction
+    }
+
+    // 2. Second eviction pass: retain only the most recent 200 submissions in localStorage cache
+    try {
+      const rawSubs = key === STORAGE_KEYS.SUBMISSIONS ? value : localStorage.getItem(STORAGE_KEYS.SUBMISSIONS);
+      if (rawSubs) {
+        const subs = JSON.parse(rawSubs);
+        if (Array.isArray(subs) && subs.length > 200) {
+          const trimmed = subs.slice(-200).map((s: any) =>
+            s?.integrityAudit?.webcamAudit?.snapshots?.length
+              ? { ...s, integrityAudit: { ...s.integrityAudit, webcamAudit: { ...s.integrityAudit.webcamAudit, snapshots: [] } } }
+              : s
+          );
+          const trimmedStr = JSON.stringify(trimmed);
+          if (key === STORAGE_KEYS.SUBMISSIONS) {
+            localStorage.setItem(key, trimmedStr);
+            return true;
+          } else {
+            localStorage.setItem(STORAGE_KEYS.SUBMISSIONS, trimmedStr);
+            localStorage.setItem(key, value);
+            return true;
+          }
+        }
+      }
+    } catch {
+      // Still full
+    }
+
+    console.warn(`[CCA Storage] localStorage quota full while saving "${key}" (${(value.length * 2 / 1024 / 1024).toFixed(2)} MB). Continuing gracefully without crash:`, err?.name || err);
+    return false;
+  }
+};
+
 export const migrateStorageSchema = (): void => {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
@@ -80,7 +155,7 @@ export const migrateStorageSchema = (): void => {
       localStorage.removeItem(STORAGE_KEYS.SUBMISSIONS);
       localStorage.removeItem('cca_last_cloud_sync_time');
 
-      localStorage.setItem(SCHEMA_VERSION_KEY, CURRENT_SCHEMA_VERSION);
+      safeLocalStorageSet(SCHEMA_VERSION_KEY, CURRENT_SCHEMA_VERSION);
     }
   } catch (e) {
     console.warn('Storage schema migration note:', e);
@@ -120,7 +195,7 @@ export const getDeletedQuizIds = (): string[] => {
   }
 };
 export const saveDeletedQuizIds = (ids: string[]): void => {
-  localStorage.setItem(STORAGE_KEYS.DELETED_QUIZ_IDS, JSON.stringify(ids));
+  safeLocalStorageSet(STORAGE_KEYS.DELETED_QUIZ_IDS, JSON.stringify(ids));
 };
 
 export const getDeletedTeacherIds = (): string[] => {
@@ -132,7 +207,7 @@ export const getDeletedTeacherIds = (): string[] => {
   }
 };
 export const saveDeletedTeacherIds = (ids: string[]): void => {
-  localStorage.setItem(STORAGE_KEYS.DELETED_TEACHER_IDS, JSON.stringify(ids));
+  safeLocalStorageSet(STORAGE_KEYS.DELETED_TEACHER_IDS, JSON.stringify(ids));
 };
 
 export const getDeletedStudentIds = (): string[] => {
@@ -144,7 +219,7 @@ export const getDeletedStudentIds = (): string[] => {
   }
 };
 export const saveDeletedStudentIds = (ids: string[]): void => {
-  localStorage.setItem(STORAGE_KEYS.DELETED_STUDENT_IDS, JSON.stringify(ids));
+  safeLocalStorageSet(STORAGE_KEYS.DELETED_STUDENT_IDS, JSON.stringify(ids));
 };
 
 export const getDeletedAdminIds = (): string[] => {
@@ -156,7 +231,7 @@ export const getDeletedAdminIds = (): string[] => {
   }
 };
 export const saveDeletedAdminIds = (ids: string[]): void => {
-  localStorage.setItem(STORAGE_KEYS.DELETED_ADMIN_IDS, JSON.stringify(ids));
+  safeLocalStorageSet(STORAGE_KEYS.DELETED_ADMIN_IDS, JSON.stringify(ids));
 };
 
 export const getDeletedDevIds = (): string[] => {
@@ -168,7 +243,7 @@ export const getDeletedDevIds = (): string[] => {
   }
 };
 export const saveDeletedDevIds = (ids: string[]): void => {
-  localStorage.setItem(STORAGE_KEYS.DELETED_DEV_IDS, JSON.stringify(ids));
+  safeLocalStorageSet(STORAGE_KEYS.DELETED_DEV_IDS, JSON.stringify(ids));
 };
 
 // --- ADMINS CRUD ---
@@ -178,7 +253,7 @@ export const getAdmins = (): AdminUser[] => {
     const raw = localStorage.getItem(STORAGE_KEYS.ADMINS);
     if (!raw) {
       const filtered = INITIAL_ADMINS.filter((a) => !deletedIds.includes(a.id) && !deletedIds.includes(a.loginId.toLowerCase()));
-      localStorage.setItem(STORAGE_KEYS.ADMINS, JSON.stringify(filtered));
+      safeLocalStorageSet(STORAGE_KEYS.ADMINS, JSON.stringify(filtered));
       return filtered;
     }
     const rawParsed: AdminUser[] = JSON.parse(raw);
@@ -209,7 +284,7 @@ export const getAdmins = (): AdminUser[] => {
 };
 
 export const saveAdmins = (admins: AdminUser[]): void => {
-  localStorage.setItem(STORAGE_KEYS.ADMINS, JSON.stringify(admins));
+  safeLocalStorageSet(STORAGE_KEYS.ADMINS, JSON.stringify(admins));
   notifyLiveSync();
 };
 
@@ -341,7 +416,7 @@ export const getDevelopers = (): DeveloperUser[] => {
     const raw = localStorage.getItem(STORAGE_KEYS.DEVELOPERS);
     if (!raw) {
       const filtered = INITIAL_DEVELOPERS.filter((d) => !deletedIds.includes(d.id) && !deletedIds.includes(d.loginId.toLowerCase()));
-      localStorage.setItem(STORAGE_KEYS.DEVELOPERS, JSON.stringify(filtered));
+      safeLocalStorageSet(STORAGE_KEYS.DEVELOPERS, JSON.stringify(filtered));
       return filtered;
     }
     const rawParsed: DeveloperUser[] = JSON.parse(raw);
@@ -372,7 +447,7 @@ export const getDevelopers = (): DeveloperUser[] => {
 };
 
 export const saveDevelopers = (devs: DeveloperUser[]): void => {
-  localStorage.setItem(STORAGE_KEYS.DEVELOPERS, JSON.stringify(devs));
+  safeLocalStorageSet(STORAGE_KEYS.DEVELOPERS, JSON.stringify(devs));
   notifyLiveSync();
 };
 
@@ -537,7 +612,7 @@ export const getTeachers = (): Teacher[] => {
     const raw = localStorage.getItem(STORAGE_KEYS.TEACHERS);
     if (!raw) {
       const filtered = INITIAL_TEACHERS.filter((t) => !deletedIds.includes(t.id) && !deletedIds.includes(t.loginId.toLowerCase()));
-      localStorage.setItem(STORAGE_KEYS.TEACHERS, JSON.stringify(filtered));
+      safeLocalStorageSet(STORAGE_KEYS.TEACHERS, JSON.stringify(filtered));
       return filtered;
     }
     const rawParsed: Teacher[] = JSON.parse(raw);
@@ -604,7 +679,7 @@ export const getTeachers = (): Teacher[] => {
 };
 
 export const saveTeachers = (teachers: Teacher[]): void => {
-  localStorage.setItem(STORAGE_KEYS.TEACHERS, JSON.stringify(teachers));
+  safeLocalStorageSet(STORAGE_KEYS.TEACHERS, JSON.stringify(teachers));
   notifyLiveSync();
 };
 
@@ -861,7 +936,7 @@ export const getActiveTeacherId = (): string => {
 };
 
 export const setActiveTeacherId = (id: string): void => {
-  localStorage.setItem(STORAGE_KEYS.ACTIVE_TEACHER_ID, id);
+  safeLocalStorageSet(STORAGE_KEYS.ACTIVE_TEACHER_ID, id);
 };
 
 // --- STUDENTS CRUD ---
@@ -871,7 +946,7 @@ export const getStudents = (): Student[] => {
     const raw = localStorage.getItem(STORAGE_KEYS.STUDENTS);
     if (!raw) {
       const filtered = INITIAL_STUDENTS.filter((s) => !deletedIds.includes(s.id) && !deletedIds.includes(s.loginId.toLowerCase()));
-      localStorage.setItem(STORAGE_KEYS.STUDENTS, JSON.stringify(filtered));
+      safeLocalStorageSet(STORAGE_KEYS.STUDENTS, JSON.stringify(filtered));
       return filtered;
     }
     const rawParsed: Student[] = JSON.parse(raw);
@@ -924,7 +999,7 @@ export const getStudents = (): Student[] => {
 };
 
 export const saveStudents = (students: Student[]): void => {
-  localStorage.setItem(STORAGE_KEYS.STUDENTS, JSON.stringify(students));
+  safeLocalStorageSet(STORAGE_KEYS.STUDENTS, JSON.stringify(students));
   notifyLiveSync();
 };
 
@@ -1313,7 +1388,7 @@ export const getActiveStudentId = (): string => {
 };
 
 export const setActiveStudentId = (id: string): void => {
-  localStorage.setItem(STORAGE_KEYS.ACTIVE_STUDENT_ID, id);
+  safeLocalStorageSet(STORAGE_KEYS.ACTIVE_STUDENT_ID, id);
 };
 
 // --- QUIZZES & QUIZ BANK CRUD ---
@@ -1354,7 +1429,7 @@ export const getQuizzes = (): Quiz[] => {
 };
 
 export const saveQuizzes = (quizzes: Quiz[]): void => {
-  localStorage.setItem(STORAGE_KEYS.QUIZZES, JSON.stringify(quizzes));
+  safeLocalStorageSet(STORAGE_KEYS.QUIZZES, JSON.stringify(quizzes));
   notifyLiveSync();
 };
 
@@ -1434,7 +1509,7 @@ export const getSubmissions = (): Submission[] => {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.SUBMISSIONS);
     if (!raw) {
-      localStorage.setItem(STORAGE_KEYS.SUBMISSIONS, JSON.stringify(INITIAL_SUBMISSIONS));
+      safeLocalStorageSet(STORAGE_KEYS.SUBMISSIONS, JSON.stringify(INITIAL_SUBMISSIONS));
       return INITIAL_SUBMISSIONS;
     }
     const parsed: Submission[] = JSON.parse(raw);
@@ -1455,7 +1530,7 @@ export const getSubmissions = (): Submission[] => {
 };
 
 export const saveSubmissions = (submissions: Submission[]): void => {
-  localStorage.setItem(STORAGE_KEYS.SUBMISSIONS, JSON.stringify(submissions));
+  safeLocalStorageSet(STORAGE_KEYS.SUBMISSIONS, JSON.stringify(submissions));
   notifyLiveSync();
 };
 
@@ -1548,12 +1623,12 @@ export const importFullDatabaseJSON = (jsonStr: string): boolean => {
 };
 
 export const resetDatabaseToDefaults = (): void => {
-  localStorage.setItem(STORAGE_KEYS.ADMINS, JSON.stringify(INITIAL_ADMINS));
-  localStorage.setItem(STORAGE_KEYS.DEVELOPERS, JSON.stringify(INITIAL_DEVELOPERS));
-  localStorage.setItem(STORAGE_KEYS.TEACHERS, JSON.stringify(INITIAL_TEACHERS));
-  localStorage.setItem(STORAGE_KEYS.STUDENTS, JSON.stringify(INITIAL_STUDENTS));
-  localStorage.setItem(STORAGE_KEYS.QUIZZES, JSON.stringify(INITIAL_QUIZZES));
-  localStorage.setItem(STORAGE_KEYS.SUBMISSIONS, JSON.stringify(INITIAL_SUBMISSIONS));
+  safeLocalStorageSet(STORAGE_KEYS.ADMINS, JSON.stringify(INITIAL_ADMINS));
+  safeLocalStorageSet(STORAGE_KEYS.DEVELOPERS, JSON.stringify(INITIAL_DEVELOPERS));
+  safeLocalStorageSet(STORAGE_KEYS.TEACHERS, JSON.stringify(INITIAL_TEACHERS));
+  safeLocalStorageSet(STORAGE_KEYS.STUDENTS, JSON.stringify(INITIAL_STUDENTS));
+  safeLocalStorageSet(STORAGE_KEYS.QUIZZES, JSON.stringify(INITIAL_QUIZZES));
+  safeLocalStorageSet(STORAGE_KEYS.SUBMISSIONS, JSON.stringify(INITIAL_SUBMISSIONS));
   localStorage.removeItem(STORAGE_KEYS.SUBSCRIPTIONS);
   localStorage.removeItem(STORAGE_KEYS.DELETED_QUIZ_IDS);
   localStorage.removeItem(STORAGE_KEYS.DELETED_TEACHER_IDS);
@@ -1586,7 +1661,7 @@ export const getAuthSession = (): AuthSession => {
 };
 
 export const saveAuthSession = (session: AuthSession): void => {
-  localStorage.setItem(STORAGE_KEYS.AUTH_SESSION, JSON.stringify(session));
+  safeLocalStorageSet(STORAGE_KEYS.AUTH_SESSION, JSON.stringify(session));
 };
 
 export const clearAuthSession = (): void => {
@@ -2241,7 +2316,7 @@ export const getSubscriptions = (): UserSubscription[] => {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.SUBSCRIPTIONS);
     if (!raw) {
-      localStorage.setItem(STORAGE_KEYS.SUBSCRIPTIONS, JSON.stringify(INITIAL_SUBSCRIPTIONS));
+      safeLocalStorageSet(STORAGE_KEYS.SUBSCRIPTIONS, JSON.stringify(INITIAL_SUBSCRIPTIONS));
       return INITIAL_SUBSCRIPTIONS;
     }
     const parsed: UserSubscription[] = JSON.parse(raw);
@@ -2253,7 +2328,7 @@ export const getSubscriptions = (): UserSubscription[] => {
       }
     });
     if (modified) {
-      localStorage.setItem(STORAGE_KEYS.SUBSCRIPTIONS, JSON.stringify(parsed));
+      safeLocalStorageSet(STORAGE_KEYS.SUBSCRIPTIONS, JSON.stringify(parsed));
     }
     return parsed;
   } catch (e) {
@@ -2262,7 +2337,7 @@ export const getSubscriptions = (): UserSubscription[] => {
 };
 
 export const saveSubscriptions = (subs: UserSubscription[]): void => {
-  localStorage.setItem(STORAGE_KEYS.SUBSCRIPTIONS, JSON.stringify(subs));
+  safeLocalStorageSet(STORAGE_KEYS.SUBSCRIPTIONS, JSON.stringify(subs));
   notifyLiveSync();
 };
 
@@ -2700,7 +2775,7 @@ export const pullAndApplyCloudSync = async (_force: boolean = false): Promise<bo
       pullAndApplyCloudSubmissions(),
     ]);
 
-    localStorage.setItem('cca_last_cloud_sync_time', new Date().toISOString());
+    safeLocalStorageSet('cca_last_cloud_sync_time', new Date().toISOString());
     return (pCount + qCount + sCount + subCount) > 0;
   } catch (err) {
     console.warn('pullAndApplyCloudSync notice:', err);
