@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { UserRole, Teacher, Student, Quiz, Submission, AdminUser, DeveloperUser, IntegrityAudit } from './types';
 import {
   getAdmins,
@@ -39,6 +39,10 @@ import {
   saveUserSubscription,
   getSubscriptions,
   getUserSubscription,
+  getDeletedTeacherIds,
+  getDeletedStudentIds,
+  getDeletedAdminIds,
+  getDeletedDevIds,
 } from './utils/storage';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
@@ -129,6 +133,7 @@ export function App() {
 
   // Membership & Plan Portal Modal
   const [isPlanPortalModalOpen, setIsPlanPortalModalOpen] = useState(false);
+  const hasCompletedInitialCloudSyncRef = useRef(false);
 
   // Load initial data
   const refreshAllData = () => {
@@ -169,6 +174,12 @@ export function App() {
       } catch {}
     };
 
+    const isExplicitlyDeleted = (deletedList: string[], ...candidates: Array<string | undefined>): boolean => {
+      if (!deletedList || deletedList.length === 0) return false;
+      const lowerSet = new Set(deletedList.map((d) => d.trim().toLowerCase()));
+      return candidates.some((c) => c && lowerSet.has(c.trim().toLowerCase()));
+    };
+
     if (session.role === 'teacher') {
       const targetId = session.userId || getActiveTeacherId();
       const targetLogin = session.loginId;
@@ -180,7 +191,9 @@ export function App() {
           (t.email && session.googleEmail && normalizeEmail(t.email) === normalizeEmail(session.googleEmail))
       );
       if (!matchedTeacher) {
-        evictSession();
+        if (hasCompletedInitialCloudSyncRef.current && isExplicitlyDeleted(getDeletedTeacherIds(), targetId, targetLogin, session.googleEmail)) {
+          evictSession();
+        }
         return;
       }
       if (session.userId !== matchedTeacher.id || session.loginId !== matchedTeacher.loginId) {
@@ -199,7 +212,9 @@ export function App() {
           (s.email && session.googleEmail && normalizeEmail(s.email) === normalizeEmail(session.googleEmail))
       );
       if (!matchedStudent) {
-        evictSession();
+        if (hasCompletedInitialCloudSyncRef.current && isExplicitlyDeleted(getDeletedStudentIds(), targetId, targetLogin, session.googleEmail)) {
+          evictSession();
+        }
         return;
       }
       if (session.userId !== matchedStudent.id || session.loginId !== matchedStudent.loginId) {
@@ -217,7 +232,9 @@ export function App() {
           (a.email && session.googleEmail && normalizeEmail(a.email) === normalizeEmail(session.googleEmail))
       );
       if (!matchedAdmin) {
-        evictSession();
+        if (hasCompletedInitialCloudSyncRef.current && isExplicitlyDeleted(getDeletedAdminIds(), session.userId, targetLogin, session.googleEmail)) {
+          evictSession();
+        }
         return;
       }
       if (session.userId !== matchedAdmin.id || session.loginId !== matchedAdmin.loginId) {
@@ -233,7 +250,9 @@ export function App() {
           (d.email && session.googleEmail && normalizeEmail(d.email) === normalizeEmail(session.googleEmail))
       );
       if (!matchedDev) {
-        evictSession();
+        if (hasCompletedInitialCloudSyncRef.current && isExplicitlyDeleted(getDeletedDevIds(), session.userId, targetLogin, session.googleEmail)) {
+          evictSession();
+        }
         return;
       }
       if (session.userId !== matchedDev.id || session.loginId !== matchedDev.loginId) {
@@ -270,9 +289,12 @@ export function App() {
       lastCloudSyncAttempt = now;
       pullAndApplyCloudSync(force)
         .then((hasUpdates) => {
+          hasCompletedInitialCloudSyncRef.current = true;
           if (hasUpdates) refreshAllData();
         })
-        .catch(() => {});
+        .catch(() => {
+          hasCompletedInitialCloudSyncRef.current = true;
+        });
     };
 
     // Initial immediate cloud sync with Render MongoDB Atlas

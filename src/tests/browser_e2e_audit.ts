@@ -309,7 +309,14 @@ async function runAudit() {
     // Click Logout
     await page.evaluate(() => {
       const btns = Array.from(document.querySelectorAll('button'));
-      const logoutBtn = btns.find((b) => b.textContent?.includes('Logout') || b.textContent?.includes('Sign Out') || b.title?.includes('Logout'));
+      const logoutBtn = btns.find((b) =>
+        b.textContent?.includes('Log Out') ||
+        b.textContent?.includes('Logout') ||
+        b.textContent?.includes('Sign Out') ||
+        b.title?.includes('Log Out') ||
+        b.title?.includes('Sign Out') ||
+        b.title?.includes('Logout')
+      );
       if (logoutBtn) logoutBtn.click();
     });
 

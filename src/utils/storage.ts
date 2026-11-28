@@ -1648,11 +1648,14 @@ export interface AuthSession {
   googleEmail?: string;
   googlePicture?: string;
   subscription?: UserSubscription;
+  loggedInAt?: string;
 }
 
 export const getAuthSession = (): AuthSession => {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.AUTH_SESSION);
+    const raw =
+      localStorage.getItem(STORAGE_KEYS.AUTH_SESSION) ||
+      (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(STORAGE_KEYS.AUTH_SESSION) : null);
     if (!raw) return { isAuthenticated: false, role: 'developer' };
     return JSON.parse(raw);
   } catch (e) {
@@ -1661,11 +1664,28 @@ export const getAuthSession = (): AuthSession => {
 };
 
 export const saveAuthSession = (session: AuthSession): void => {
-  safeLocalStorageSet(STORAGE_KEYS.AUTH_SESSION, JSON.stringify(session));
+  const stamped: AuthSession = {
+    ...session,
+    loggedInAt: session.loggedInAt || new Date().toISOString(),
+  };
+  const payload = JSON.stringify(stamped);
+  safeLocalStorageSet(STORAGE_KEYS.AUTH_SESSION, payload);
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(STORAGE_KEYS.AUTH_SESSION, payload);
+    }
+  } catch {}
 };
 
 export const clearAuthSession = (): void => {
-  localStorage.removeItem(STORAGE_KEYS.AUTH_SESSION);
+  try {
+    localStorage.removeItem(STORAGE_KEYS.AUTH_SESSION);
+  } catch {}
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(STORAGE_KEYS.AUTH_SESSION);
+    }
+  } catch {}
 };
 
 export const linkGoogleAccount = (
@@ -1772,12 +1792,18 @@ export const pullAndApplyCloudProfiles = async (): Promise<number> => {
     };
 
     // 1. Sync teachers & students from Render MongoDB Atlas (merging with local profiles without wiping active accounts)
+    const remoteActiveKeys = new Set<string>();
     try {
       const [remoteTeachers, remoteStudents] = await Promise.all([
         fetchAllTeachers().catch(() => [] as Teacher[]),
         fetchAllStudents().catch(() => [] as Student[]),
       ]);
       if (remoteTeachers && remoteTeachers.length > 0) {
+        for (const rt of remoteTeachers) {
+          if (rt.id) remoteActiveKeys.add(rt.id);
+          if (rt.loginId) remoteActiveKeys.add(rt.loginId.trim().toLowerCase());
+          if (rt.email) remoteActiveKeys.add(normalizeEmail(rt.email));
+        }
         const mergedTeachers = [...remoteTeachers];
         for (const localT of teachers) {
           if (!deletedTeacherIds.includes(localT.id) && !deletedTeacherIds.includes(localT.loginId.toLowerCase())) {
@@ -1800,6 +1826,11 @@ export const pullAndApplyCloudProfiles = async (): Promise<number> => {
         appliedCount += remoteTeachers.length;
       }
       if (remoteStudents && remoteStudents.length > 0) {
+        for (const rs of remoteStudents) {
+          if (rs.id) remoteActiveKeys.add(rs.id);
+          if (rs.loginId) remoteActiveKeys.add(rs.loginId.trim().toLowerCase());
+          if (rs.email) remoteActiveKeys.add(normalizeEmail(rs.email));
+        }
         const mergedStudents = [...remoteStudents];
         for (const localS of students) {
           if (!deletedStudentIds.includes(localS.id) && !deletedStudentIds.includes(localS.loginId.toLowerCase())) {
@@ -1825,10 +1856,25 @@ export const pullAndApplyCloudProfiles = async (): Promise<number> => {
       // Offline fallback
     }
 
+    const activeSessionForSync = getAuthSession();
+    const activeSessionLoginMs = activeSessionForSync.loggedInAt
+      ? new Date(activeSessionForSync.loggedInAt).getTime()
+      : 0;
+
     const matchesTombstone = (u: any): boolean => {
       const uLogin = (u.loginId || '').trim().toLowerCase();
       const uEmail = (u.email || '').trim().toLowerCase();
       const uNormEmail = uEmail && uEmail.includes('@') ? normalizeEmail(uEmail) : '';
+
+      // If this account is actively present in Render MongoDB Atlas, never evict via stale Firestore tombstone
+      if (
+        (u.id && remoteActiveKeys.has(u.id)) ||
+        (uLogin && remoteActiveKeys.has(uLogin)) ||
+        (uNormEmail && remoteActiveKeys.has(uNormEmail))
+      ) {
+        return false;
+      }
+
       const uTime = getProfileTimestamp(u);
 
       return cloudDeletedProfiles.some((delDoc) => {
@@ -1844,8 +1890,11 @@ export const pullAndApplyCloudProfiles = async (): Promise<number> => {
           ? new Date(delDoc.deletedAt).getTime()
           : delDoc.updatedAt
           ? new Date(delDoc.updatedAt).getTime()
-          : Date.now();
-        return delTime >= uTime;
+          : 0;
+        if (!delTime) return false;
+        // Never evict an active session with a tombstone older than when the user logged in
+        if (activeSessionLoginMs && delTime < activeSessionLoginMs) return false;
+        return delTime > uTime;
       });
     };
 
@@ -1975,13 +2024,20 @@ export const pullAndApplyCloudProfiles = async (): Promise<number> => {
           tModified = true;
         }
 
-        // Purge any stale student ghost entry with the same email or loginId to guarantee role consistency across devices
+        // Purge any stale student ghost entry with the same email or loginId (never purge the currently logged-in student)
         const beforeLen = updatedStudents.length;
-        updatedStudents = updatedStudents.filter(
-          (s) =>
+        updatedStudents = updatedStudents.filter((s) => {
+          const isCurrentStudentSession =
+            activeSessionForSync.isAuthenticated &&
+            activeSessionForSync.role === 'student' &&
+            (activeSessionForSync.userId === s.id ||
+              (activeSessionForSync.loginId && s.loginId.trim().toLowerCase() === activeSessionForSync.loginId.trim().toLowerCase()));
+          if (isCurrentStudentSession) return true;
+          return (
             s.loginId.trim().toLowerCase() !== cleanLogin &&
             (!cleanCloudEmail || !s.email || (s.email.trim().toLowerCase() !== cleanCloudEmail && normalizeEmail(s.email) !== normCloudEmail))
-        );
+          );
+        });
         if (updatedStudents.length !== beforeLen) {
           sModified = true;
         }
